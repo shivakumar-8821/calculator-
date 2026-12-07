@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Black Calculator</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: Arial, sans-serif; }
+  body { background: #000; color: #fff; min-height: 100vh; display: flex; justify-content: center; padding: 16px; }
+  .container { width: 100%; max-width: 380px; }
+  .card { background: #111; border: 1px solid #222; border-radius: 16px; padding: 16px; margin-bottom: 16px; }
+  h2 { color: #ff9f0a; font-size: 20px; margin-bottom: 12px; }
+  input { width: 100%; padding: 12px; margin: 6px 0; background: #000; border: 1px solid #333; border-radius: 8px; color: #fff; font-size: 16px; }
+  button { cursor: pointer; border: none; border-radius: 10px; font-size: 18px; padding: 12px; }
+  .btn-primary { width: 100%; background: #ff9f0a; color: #000; font-weight: bold; margin-top: 6px; }
+  .btn-link { background: none; color: #0a84ff; width: 100%; margin-top: 8px; font-size: 14px; }
+  .user-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; font-size: 14px; color: #aaa; }
+  .display { background: #000; text-align: right; padding: 16px; border-radius: 12px; min-height: 120px; }
+  .expr { color: #888; font-size: 18px; min-height: 24px; word-break: break-all; }
+  .result { font-size: 44px; word-break: break-all; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 12px; }
+  .key { height: 70px; background: #333; color: #fff; font-size: 24px; }
+  .key.op { background: #ff9f0a; color: #000; }
+  .key.fn { background: #a5a5a5; color: #000; }
+  .key.zero { grid-column: span 2; text-align: left; padding-left: 28px; }
+  .hist-item { border-bottom: 1px solid #222; padding: 8px 0; text-align: right; }
+  .hist-item .e { color: #888; font-size: 14px; }
+  .hist-item .r { font-size: 22px; }
+  .small { font-size: 13px; color: #888; }
+  .error { color: #ff453a; font-size: 14px; margin-top: 6px; min-height: 18px; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <!-- Login / Register -->
+  <div id="authBox" class="card">
+    <h2 id="authTitle">Login</h2>
+    <input id="username" placeholder="Username" autocomplete="username">
+    <input id="password" type="password" placeholder="Password" autocomplete="current-password">
+    <button class="btn-primary" id="authBtn">Login</button>
+    <button class="btn-link" id="toggleAuth">No account? Register</button>
+    <div class="error" id="authError"></div>
+  </div>
+
+  <!-- Calculator -->
+  <div id="calcBox" class="card">
+    <div class="user-bar hidden" id="userBar">
+      <span id="welcome"></span>
+      <button class="btn-link" id="logoutBtn" style="width:auto; margin:0;">Logout</button>
+    </div>
+    <div class="display">
+      <div class="expr" id="expr"></div>
+      <div class="result" id="result">0</div>
+    </div>
+    <div class="grid" id="keys"></div>
+  </div>
+
+  <!-- History (logged-in users only) -->
+  <div id="historyBox" class="card hidden">
+    <h2>History</h2>
+    <div id="historyList"></div>
+    <button class="btn-link" id="clearHist">Clear history</button>
+  </div>
+
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+
+/* ---------- CALCULATOR ---------- */
+const layout = [
+  ['C','fn'], ['⌫','fn'], ['%','fn'], ['/','op'],
+  ['7'], ['8'], ['9'], ['*','op'],
+  ['4'], ['5'], ['6'], ['-','op'],
+  ['1'], ['2'], ['3'], ['+','op'],
+  ['0','zero'], ['.'], ['=','op']
+];
+
+let input = '';
+
+function evaluate(expression) {
+  if (!expression) return null;
+  let safe = expression.replace(/%/g, '/100');
+  if (!/^[0-9+\-*/.()\s]+$/.test(safe)) return null;   // only allow math characters
+  try {
+    const value = Function('"use strict"; return (' + safe + ')')();
+    if (!isFinite(value)) return null;
+    return +value.toFixed(10);
+  } catch (e) {
+    return null;
+  }
+}
+
+function press(k) {
+  if (k === 'C') {
+    input = '';
+  } else if (k === '⌫') {
+    input = input.slice(0, -1);
+  } else if (k === '=') {
+    const r = evaluate(input);
+    if (r === null) {
+      input = '';
+      $('result').textContent = 'Error';
+      return;
+    }
+    addHistory(input, r);
+    input = String(r);
+  } else {
+    // Replace an operator if the user presses another operator
+    if (/[+\-*/%]$/.test(input) && /[+\-*/%]/.test(k)) {
+      input = input.slice(0, -1);
+    }
+    if (input.length < 40) input += k;
+  }
+  render();
+}
+
+function render() {
+  $('expr').textContent = input;
+  const preview = evaluate(input);
+  $('result').textContent = preview !== null ? preview : (input || '0');
+}
+
+function buildKeys() {
+  layout.forEach(([label, cls]) => {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.className = 'key ' + (cls || '');
+    b.onclick = () => press(label);
+    $('keys').appendChild(b);
+  });
+}
+
+/* ---------- AUTH ---------- */
+let isRegister = false;
+
+async function hash(text) {
+  const data = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+function getUsers() {
+  return JSON.parse(localStorage.getItem('calc_users') || '{}');
+}
+
+function currentUser() {
+  return localStorage.getItem('calc_session');
+}
+
+function setError(msg) {
+  $('authError').textContent = msg;
+}
+
+$('toggleAuth').onclick = () => {
+  isRegister = !isRegister;
+  $('authTitle').textContent = isRegister ? 'Register' : 'Login';
+  $('authBtn').textContent = isRegister ? 'Create account' : 'Login';
+  $('toggleAuth').textContent = isRegister ? 'Already have an account? Login' : 'No account? Register';
+  setError('');
+};
+
+$('authBtn').onclick = async () => {
+  const u = $('username').value.trim();
+  const p = $('password').value;
+  if (!u || !p) return setError('Enter username and password');
+
+  const users = getUsers();
+  const h = await hash(p);
+
+  if (isRegister) {
+    if (users[u]) return setError('Username already exists');
+    users[u] = h;
+    localStorage.setItem('calc_users', JSON.stringify(users));
+    login(u);
+  } else {
+    if (!users[u] || users[u] !== h) return setError('Wrong username or password');
+    login(u);
+  }
+};
+
+function login(u) {
+  localStorage.setItem('calc_session', u);
+  $('password').value = '';
+  setError('');
+  showUser();
+}
+
+function logout() {
+  localStorage.removeItem('calc_session');
+  showUser();
+}
+
+$('logoutBtn').onclick = logout;
+
+function showUser() {
+  const u = currentUser();
+  $('authBox').classList.toggle('hidden', !!u);
+  $('userBar').classList.toggle('hidden', !u);
+  $('historyBox').classList.toggle('hidden', !u);
+  if (u) {
+    $('welcome').textContent = 'Logged in as ' + u;
+    renderHistory();
+  }
+}
+
+/* ---------- HISTORY (per user) ---------- */
+function histKey() {
+  return 'calc_history_' + currentUser();
+}
+
+function getHistory() {
+  if (!currentUser()) return [];
+  return JSON.parse(localStorage.getItem(histKey()) || '[]');
+}
+
+function addHistory(expression, result) {
+  if (!currentUser()) return;   // only logged-in visitors are saved
+  const h = getHistory();
+  h.unshift({ e: expression, r: result, t: Date.now() });
+  localStorage.setItem(histKey(), JSON.stringify(h.slice(0, 100)));
+  renderHistory();
+}
+
+function renderHistory() {
+  const list = $('historyList');
+  const h = getHistory();
+  list.innerHTML = '';
+  if (h.length === 0) {
+    list.innerHTML = '<div class="small">No calculations yet.</div>';
+    return;
+  }
+  h.forEach(item => {
+    const d = document.createElement('div');
+    d.className = 'hist-item';
+    d.innerHTML = '<div class="e"></div><div class="r"></div>';
+    d.querySelector('.e').textContent = item.e + ' =';
+    d.querySelector('.r').textContent = item.r;
+    list.appendChild(d);
+  });
+}
+
+$('clearHist').onclick = () => {
+  if (!currentUser()) return;
+  localStorage.removeItem(histKey());
+  renderHistory();
+};
+
+/* ---------- INIT ---------- */
+buildKeys();
+showUser();
+render();
+</script>
+</body>
+</html>
